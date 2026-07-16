@@ -1,0 +1,21 @@
+{
+ "gerado_em": "2026-07-16",
+ "resolucao_base": "Resolução CGSN nº 140, de 22 de maio de 2018",
+ "fontes": {
+  "anexo_vi": "https://normas.receita.fazenda.gov.br/sijut2consulta/anexoOutros.action?idArquivoBinario=50966",
+  "anexo_vii": "https://normas.receita.fazenda.gov.br/sijut2consulta/anexoOutros.action?idArquivoBinario=54769",
+  "anexo_xi": "https://www8.receita.fazenda.gov.br/SimplesNacional/Arquivos/manual/Anexo_XI.pdf"
+ },
+ "contagens": {
+  "subclasses": 1332,
+  "simples_impeditivo": 101,
+  "simples_ambiguo": 21,
+  "mei": 350,
+  "mei_transporte": 4
+ },
+ "avisos": [
+  "Anexo de tributação do Simples (I a V) fora de escopo: não é determinístico por CNAE.",
+  "URLs dos Anexos VI/VII são versionadas; ver comentário no topo de cnae_regimes.py.",
+  "Dado informativo — enquadramento legal deve ser confirmado com contador/Receita."
+ ]
+}

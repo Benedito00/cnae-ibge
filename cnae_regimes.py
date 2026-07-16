@@ -136,3 +136,144 @@ def enrich(rec: dict, impeditivos: set, ambiguos: set,
     out["mei_ocupacoes"] = list(mei_ocup.get(codigo, []))
     out["mei_transporte"] = codigo in mei_transp
     return out
+
+
+# ---------------------------------------------------------------------------
+# Rede + orquestração
+# ---------------------------------------------------------------------------
+def fetch_pdf(url: str, timeout: float = DEFAULT_TIMEOUT,
+              retries: int = DEFAULT_RETRIES) -> bytes:
+    """Baixa um PDF. Levanta RuntimeError após esgotar retries."""
+    last_exc: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            r = httpx.get(url, timeout=timeout,
+                          headers={"User-Agent": USER_AGENT},
+                          follow_redirects=True)
+            r.raise_for_status()
+            if not r.content.startswith(b"%PDF"):
+                raise ValueError("resposta não é um PDF")
+            return r.content
+        except (httpx.HTTPError, ValueError) as e:
+            last_exc = e
+            print(f"  ! tentativa {attempt}/{retries} falhou ({url}): {e}",
+                  file=sys.stderr)
+            if attempt < retries:
+                time.sleep(2.0 * attempt)
+    raise RuntimeError(f"download falhou após {retries} tentativas: {url}: {last_exc}")
+
+
+def extract_tables_pdf(pdf_bytes: bytes) -> list:
+    """Todas as tabelas de todas as páginas, na ordem do PDF."""
+    tables: list = []
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        for page in pdf.pages:
+            tables.extend(page.extract_tables() or [])
+    return tables
+
+
+def _write_json_atomic(obj: dict, out_path: str) -> None:
+    tmp_path = out_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+        f.write("\n")
+    os.replace(tmp_path, out_path)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(
+        description="Enriquece o dataset CNAE com regimes (Simples/MEI) — anexos CGSN 140/2018")
+    ap.add_argument("--raw", default=RAW_PATH, help="cnae_raw.jsonl de entrada")
+    ap.add_argument("--out", default=OUT_PATH, help="JSONL enriquecido de saída")
+    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
+                    help="timeout por download (s)")
+    ap.add_argument("--retries", type=int, default=DEFAULT_RETRIES,
+                    help="tentativas por download")
+    args = ap.parse_args(argv)
+    if args.retries < 1:
+        ap.error("--retries deve ser >= 1")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    # Console do Windows costuma ser cp1252; garante saída UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    args = parse_args(argv)
+
+    raw = [json.loads(line) for line in open(args.raw, encoding="utf-8")]
+    raw_codigos = {r["codigo"] for r in raw}
+    print(f"{len(raw)} subclasses lidas de {args.raw}")
+
+    print("Baixando anexos da Resolução CGSN 140/2018 ...")
+    try:
+        anexos = {
+            "VI": extract_tables_pdf(fetch_pdf(URL_ANEXO6, args.timeout, args.retries)),
+            "VII": extract_tables_pdf(fetch_pdf(URL_ANEXO7, args.timeout, args.retries)),
+            "XI": extract_tables_pdf(fetch_pdf(URL_ANEXO11, args.timeout, args.retries)),
+        }
+    except RuntimeError as e:
+        sys.exit(f"ERRO: {e}")
+
+    impeditivos = parse_codigos(anexos["VI"])
+    ambiguos = parse_codigos(anexos["VII"])
+    mei_ocup, mei_transp = parse_mei(anexos["XI"])
+    print(f"Anexo VI: {len(impeditivos)} impeditivos | Anexo VII: {len(ambiguos)} ambíguos | "
+          f"Anexo XI: {len(mei_ocup)} CNAEs MEI (A), {len(mei_transp)} transporte (B)")
+
+    # validações de sanidade — nada é gravado se falhar
+    for nome, n, minimo in [("Anexo VI", len(impeditivos), MIN_ANEXO6),
+                            ("Anexo VII", len(ambiguos), MIN_ANEXO7),
+                            ("Anexo XI Tabela A", len(mei_ocup), MIN_MEI_A),
+                            ("Anexo XI Tabela B", len(mei_transp), MIN_MEI_B)]:
+        if n < minimo:
+            sys.exit(f"ERRO: {nome} rendeu só {n} códigos (esperado >= {minimo}). "
+                     f"PDF pode ter mudado de formato ou de URL. Nada gravado.")
+
+    # cross-check com o raw
+    for nome, cods in [("Anexo VI", impeditivos), ("Anexo VII", ambiguos),
+                       ("Anexo XI-A", set(mei_ocup)), ("Anexo XI-B", mei_transp)]:
+        fora = sorted(cods - raw_codigos)
+        if fora:
+            print(f"  ! {nome}: {len(fora)}/{len(cods)} códigos não existem no raw: "
+                  f"{', '.join(fora)}", file=sys.stderr)
+            if len(fora) / len(cods) > MAX_MISMATCH:
+                sys.exit(f"ERRO: {nome} com {len(fora)}/{len(cods)} códigos fora do raw "
+                         f"(> {MAX_MISMATCH:.0%}) — possível versão CNAE incompatível. Nada gravado.")
+
+    enriched = [enrich(r, impeditivos, ambiguos, mei_ocup, mei_transp) for r in raw]
+    assert len(enriched) == len(raw)
+    write_jsonl(enriched, args.out)
+
+    meta = {
+        "gerado_em": date.today().isoformat(),
+        "resolucao_base": "Resolução CGSN nº 140, de 22 de maio de 2018",
+        "fontes": {"anexo_vi": URL_ANEXO6, "anexo_vii": URL_ANEXO7, "anexo_xi": URL_ANEXO11},
+        "contagens": {
+            "subclasses": len(enriched),
+            "simples_impeditivo": sum(1 for r in enriched if r["simples"] == "impeditivo"),
+            "simples_ambiguo": sum(1 for r in enriched if r["simples"] == "ambiguo"),
+            "mei": sum(1 for r in enriched if r["mei"]),
+            "mei_transporte": sum(1 for r in enriched if r["mei_transporte"]),
+        },
+        "avisos": [
+            "Anexo de tributação do Simples (I a V) fora de escopo: não é determinístico por CNAE.",
+            "URLs dos Anexos VI/VII são versionadas; ver comentário no topo de cnae_regimes.py.",
+            "Dado informativo — enquadramento legal deve ser confirmado com contador/Receita.",
+        ],
+    }
+    _write_json_atomic(meta, META_PATH)
+    print(f"Concluído. {len(enriched)} linhas em {args.out} + {META_PATH}")
+    print(f"  simples: impeditivo={meta['contagens']['simples_impeditivo']} "
+          f"ambiguo={meta['contagens']['simples_ambiguo']} | "
+          f"mei={meta['contagens']['mei']} mei_transporte={meta['contagens']['mei_transporte']}")
+
+
+if __name__ == "__main__":
+    main()
