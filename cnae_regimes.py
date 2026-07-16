@@ -55,7 +55,7 @@ META_PATH = os.path.join("output", "cnae_enriquecido.meta.json")
 DEFAULT_TIMEOUT = 90.0
 DEFAULT_RETRIES = 3
 
-# Sanidade (valores vigentes em 2026-07: VI=101, VII=21, XI-A~350, XI-B~5)
+# Sanidade (valores vigentes em 2026-07: VI=101, VII=21, XI-A~350, XI-B~4)
 MIN_ANEXO6 = 90
 MIN_ANEXO7 = 15
 MIN_MEI_A = 300

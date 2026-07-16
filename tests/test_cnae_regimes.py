@@ -61,6 +61,7 @@ def test_enrich_simples_e_mei():
 
     out2 = enrich({"codigo": "4929-9/02"}, {"1220-4/01"}, {"4929-9/02"}, {}, set())
     assert out2["simples"] == "ambiguo"
+    assert out2["mei"] is False and out2["mei_ocupacoes"] == [] and out2["mei_transporte"] is False
 
     ocup = {"4722-9/01": [{"ocupacao": "AÇOUGUEIRO(A)", "iss": False, "icms": True}]}
     out3 = enrich({"codigo": "4722-9/01"}, set(), set(), ocup, {"4930-2/01"})
@@ -70,3 +71,8 @@ def test_enrich_simples_e_mei():
 
     out4 = enrich({"codigo": "4930-2/01"}, set(), set(), ocup, {"4930-2/01"})
     assert out4["mei"] is False and out4["mei_transporte"] is True
+
+
+def test_enrich_impeditivo_tem_prioridade_sobre_ambiguo():
+    out = enrich({"codigo": "1220-4/01"}, {"1220-4/01"}, {"1220-4/01"}, {}, set())
+    assert out["simples"] == "impeditivo"

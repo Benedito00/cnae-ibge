@@ -48,6 +48,11 @@ subclasse, ordenado por `codigo_raw`:
 | `mei_ocupacoes` | Ocupações do código: `[{"ocupacao", "iss", "icms"}]` (booleans; tributação da ocupação) | Anexo XI, Tabela A |
 | `mei_transporte` | `true` se permitido ao MEI transportador autônomo de cargas | Anexo XI, Tabela B |
 
+> **Nota:** `mei` e `mei_transporte` são **independentes** (vêm de tabelas
+> distintas do Anexo XI): um código pode ter os dois `true` — e `4930-2/03`,
+> por exemplo, tem só `mei_transporte`. Elegibilidade MEI plena =
+> `mei OR mei_transporte`.
+
 Proveniência (data da coleta, URLs, contagens):
 [`output/cnae_enriquecido.meta.json`](output/cnae_enriquecido.meta.json).
 
